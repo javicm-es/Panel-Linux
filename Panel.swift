@@ -201,11 +201,11 @@ PYTHON
  Image(systemName:os=="fedora" ? "laptopcomputer" : "desktopcomputer").font(.largeTitle).foregroundStyle(Color.accentColor)
  VStack(alignment:.leading){Text(name).font(.title2.bold());Text(version.isEmpty ? host : version).foregroundStyle(.secondary)}
  Spacer()
- Button("Reiniciar…"){password=saved(host) ?? "";restartDialog=true}.disabled(!available)
- Button("Actualizar…"){password=saved(host) ?? "";remember = !password.isEmpty;dialog=true}.buttonStyle(.borderedProminent).disabled(!available)
  if name=="LP760"{
  Button("Apagar"){password=saved(host) ?? "";hostAction = .shutdown}.disabled(!available)
  }
+ Button("Reiniciar"){password=saved(host) ?? "";hostAction = .restart}.disabled(!available)
+ Button("Actualizar"){password=saved(host) ?? "";remember = !password.isEmpty;dialog=true}.buttonStyle(.borderedProminent).disabled(!available)
  Button{run()}label:{Image(systemName:"arrow.clockwise")}.disabled(busy).help("Comprobar SSH")
  }
  HStack{Circle().fill(online ? Color.green : .orange).frame(width:9,height:9);Text(updating ? "Actualizando" : status);Spacer();Text(stamp).monospacedDigit().foregroundStyle(.secondary)}
@@ -217,10 +217,10 @@ PYTHON
  Text(vm=="running" ? "Encendida" : vm=="shut off" ? "Apagada" : vm.isEmpty ? "Sin datos" : vm).foregroundStyle(vm=="running" ? Color.green : Color.secondary)
  Spacer()
  Menu("Acciones"){
- Button("Reiniciar win11-eng…"){powerOff=false;powerDialog=true}.disabled(vm != "running")
- Button("Apagar win11-eng…"){powerOff=true;powerDialog=true}.disabled(vm != "running")
+ Button("Reiniciar win11-eng"){powerOff=false;powerDialog=true}.disabled(vm != "running")
+ Button("Apagar win11-eng"){powerOff=true;powerDialog=true}.disabled(vm != "running")
  }.fixedSize().disabled(!available).help("Reiniciar o apagar win11-eng cuando esté encendida")
- Button("Encender…"){startDialog=true}.disabled(vm != "shut off" || !available)
+ Button("Encender"){startDialog=true}.disabled(vm != "shut off" || !available)
  }
  }
  Divider()
@@ -228,7 +228,7 @@ PYTHON
  Button("Comprobar versión"){checkRelease()}.disabled(!available)
  Text(release.isEmpty ? "Distribución" : release).font(.callout).foregroundStyle(.secondary)
  Spacer()
- if !candidate.isEmpty{Button("Actualizar distribución…"){distDialog=true}.disabled(!available)}
+ if !candidate.isEmpty{Button("Actualizar distribución"){distDialog=true}.disabled(!available)}
  }
  if updating{ProgressView().progressViewStyle(.linear)}
  HStack{Text(result);Spacer();if !log.isEmpty{Button("Detalles"){details=true}}}
