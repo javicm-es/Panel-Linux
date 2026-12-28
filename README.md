@@ -1,6 +1,6 @@
 # Panel Linux
 
-Aplicación de macOS en SwiftUI para administrar dos equipos Linux por SSH. Muestra su disponibilidad y permite actualizar paquetes, consultar nuevas versiones de la distribución y reiniciar cada equipo por separado. También controla la máquina virtual win11-eng mediante virsh en LP760.
+Aplicación de macOS en SwiftUI para administrar dos equipos Linux por SSH. Muestra su disponibilidad y permite actualizar paquetes, consultar nuevas versiones de la distribución y reiniciar cada equipo por separado. También permite apagar LP760. Controla la máquina virtual win11-eng mediante virsh en LP760.
 
 ## Compilación local
 
