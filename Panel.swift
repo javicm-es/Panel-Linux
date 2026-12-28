@@ -35,11 +35,18 @@ let unit="puesta-al-dia.service"
 
 let vmQuery="LC_ALL=C /usr/bin/virsh -c qemu:///system domstate win11-eng"
 let vmStart="state=$(\(vmQuery)) && [ \"$state\" = 'shut off' ] && /usr/bin/virsh -c qemu:///system start win11-eng"
-let rebootCheck="state=$(systemctl is-active puesta-al-dia.service); case \"$state\" in inactive|failed) : ;; *) echo 'Reinicio bloqueado por el estado de la actualización'; exit 43 ;; esac; "
-let rebootCommand="if tmux has-session -t panel-version 2>/dev/null; then echo Versión en curso; exit 44; fi; "+rebootCheck+"sudo -k -S -p '' -- /usr/bin/systemctl --no-block reboot"
+let rebootCheck="state=$(systemctl is-active puesta-al-dia.service); case \"$state\" in inactive|failed) : ;; *) echo 'Acción bloqueada por el estado de la actualización'; exit 43 ;; esac; "
+let powerPrefix="if tmux has-session -t panel-version 2>/dev/null; then echo Versión en curso; exit 44; fi; "+rebootCheck+"sudo -k -S -p '' -- /usr/bin/systemctl --no-block "
 struct Machine:View {
  @Environment(\.colorScheme) var scheme
- @LocalState var restartDialog=false
+ enum HostAction:String, Identifiable {
+ case shutdown="Apagar", restart="Reiniciar"
+ var id:String{rawValue}
+ }
+ @LocalState var hostAction:HostAction?=nil
+ var restartDialog:Bool{hostAction != nil}
+ @LocalState var guests=""
+ @LocalState var stopping=false
  @LocalState var distDialog=false
  @LocalState var release=""
  @LocalState var candidate=""
@@ -117,17 +124,24 @@ PYTHON
  }
  }
  }
- var available:Bool{!checking && online && !busy && !rebooting && !status.hasPrefix("Actualizando")}
- func action(_ restart:Bool,_ secret:String=""){
+ var available:Bool{!checking && online && !busy && !stopping && !rebooting && !status.hasPrefix("Actualizando")}
+ func action(_ restart:Bool,_ secret:String="",shutdown:Bool=false){
+ guard !shutdown || (restart && name=="LP760" && host=="lp760-ts" && os=="ubuntu") else{return}
  guard available else{return}
  busy=true
- let target=host, cmd=guardOS+(restart ? rebootCommand : vmStart)
- result=restart ? "Solicitando reinicio…" : "Arrancando win11-eng…"
+ let target=host, cmd=guardOS+(restart ? powerPrefix+(shutdown ? "poweroff" : "reboot") : vmStart)
+ result=shutdown ? "Solicitando apagado…" : restart ? "Solicitando reinicio…" : "Arrancando win11-eng…"
  DispatchQueue.global().async{
  let (rc,msg)=ssh(target,cmd,secret)
  DispatchQueue.main.async{
  busy=false; log=msg
- if restart && (rc==0 || rc==255){
+ if shutdown && (rc==0 || rc==255){
+ stopping=true;beforeBoot=boot
+ result=rc==0 ? "Apagado solicitado a LP760" : "Conexión perdida · Apagado sin confirmar"
+ DispatchQueue.main.asyncAfter(deadline:.now()+90){
+ if stopping{stopping=false;result="No se ha podido confirmar el apagado"}
+ }
+ }else if restart && (rc==0 || rc==255){
  rebooting=true;beforeBoot=boot
  result="Esperando a que vuelva el equipo…"
  DispatchQueue.main.asyncAfter(deadline:.now()+180){
@@ -150,7 +164,7 @@ PYTHON
  busy=true
  let secret=password, keep=remember, target=host
  password=""
- let command=guardOS+(update ? "if tmux has-session -t panel-version 2>/dev/null; then echo Versión en curso; exit 44; fi; sudo -k -S -p '' -- /usr/bin/systemd-run --unit=\(unit) --collect --wait /bin/sh -ec '\(packages)'; rc=$?; if [ $rc -eq 0 ]; then echo PANEL_OK; fi; exit $rc" : "echo \"$PRETTY_NAME\"; systemctl is-active \(unit) || :; if test -f /run/reboot-required; then echo Reinicio pendiente; fi; echo boot=$(cat /proc/sys/kernel/random/boot_id)"+(os=="ubuntu" ? "; echo vm=$(\(vmQuery) 2>/dev/null)" : ""))
+ let command=guardOS+(update ? "if tmux has-session -t panel-version 2>/dev/null; then echo Versión en curso; exit 44; fi; sudo -k -S -p '' -- /usr/bin/systemd-run --unit=\(unit) --collect --wait /bin/sh -ec '\(packages)'; rc=$?; if [ $rc -eq 0 ]; then echo PANEL_OK; fi; exit $rc" : "echo \"$PRETTY_NAME\"; systemctl is-active \(unit) || :; if test -f /run/reboot-required; then echo Reinicio pendiente; fi; echo boot=$(cat /proc/sys/kernel/random/boot_id)"+(os=="ubuntu" ? "; echo vm=$(\(vmQuery) 2>/dev/null); echo guests=$( /usr/bin/virsh -c qemu:///system list --name 2>/dev/null || echo desconocido )" : ""))
  if update{updating=true;result="Instalando actualizaciones…";log=""}
  DispatchQueue.global().async{
  let (rc,msg)=ssh(target,command,secret)
@@ -169,6 +183,8 @@ PYTHON
  online=rc==0
  let lines=msg.components(separatedBy:"\n")
  vm=String((lines.first{$0.hasPrefix("vm=")} ?? "").dropFirst(3))
+ guests=String((lines.first{$0.hasPrefix("guests=")} ?? "guests=desconocido").dropFirst(7))
+ if stopping && !online{stopping=false;result="SSH desconectado tras solicitar apagado"}
  boot=String((lines.first{$0.hasPrefix("boot=")} ?? "").dropFirst(5))
  if rebooting && online && !boot.isEmpty && !beforeBoot.isEmpty && boot != beforeBoot{rebooting=false;result="Reinicio confirmado";log=""}
  version=online ? lines.first ?? "" : ""
@@ -187,6 +203,9 @@ PYTHON
  Spacer()
  Button("Reiniciar…"){password=saved(host) ?? "";restartDialog=true}.disabled(!available)
  Button("Actualizar…"){password=saved(host) ?? "";remember = !password.isEmpty;dialog=true}.buttonStyle(.borderedProminent).disabled(!available)
+ if name=="LP760"{
+ Button("Apagar"){password=saved(host) ?? "";hostAction = .shutdown}.disabled(!available)
+ }
  Button{run()}label:{Image(systemName:"arrow.clockwise")}.disabled(busy).help("Comprobar SSH")
  }
  HStack{Circle().fill(online ? Color.green : .orange).frame(width:9,height:9);Text(updating ? "Actualizando" : status);Spacer();Text(stamp).monospacedDigit().foregroundStyle(.secondary)}
@@ -214,14 +233,17 @@ PYTHON
  if updating{ProgressView().progressViewStyle(.linear)}
  HStack{Text(result);Spacer();if !log.isEmpty{Button("Detalles"){details=true}}}
  }.padding(18).background(scheme == .dark ? Color(white:0.095) : Color.white,in:RoundedRectangle(cornerRadius:16))
- .sheet(isPresented:$restartDialog,onDismiss:{password=""}){
+ .sheet(item:$hostAction,onDismiss:{password=""}){ selected in
+ let shutdownHost = selected == .shutdown
  VStack(alignment:.leading,spacing:15){
- Text("¿Reiniciar "+name+"?").font(.title2.bold())
+ Text("¿"+selected.rawValue+" "+name+"?").font(.title2.bold())
  Text("Se interrumpirán las sesiones y los servicios de "+name+".")
+ if shutdownHost{Text("Para volver a encender LP760 necesitarás acceso físico o Wake-on-LAN.")}
+ if os=="ubuntu" && !guests.isEmpty && guests != "desconocido"{Text("Máquinas virtuales activas en la última comprobación: "+guests).foregroundStyle(.orange)}
  if os=="ubuntu"{Text("También se interrumpirán las máquinas virtuales activas de LP760.").foregroundStyle(.orange)}
  SecureField("sudo · "+name,text:$password)
- HStack{Button("Cancelar"){restartDialog=false}.keyboardShortcut(.cancelAction);Spacer()
- Button("Reiniciar "+name,role:.destructive){let secret=password;restartDialog=false;action(true,secret)}.disabled(password.isEmpty || !available)}
+ HStack{Button("Cancelar"){hostAction=nil}.keyboardShortcut(.cancelAction);Spacer()
+ Button(selected.rawValue+" "+name,role:.destructive){let secret=password;hostAction=nil;action(true,secret,shutdown:shutdownHost)}.disabled(password.isEmpty || !available)}
  }.padding(24).frame(width:430)
  }
  .alert("¿Actualizar la distribución en "+name+"?",isPresented:$distDialog){
